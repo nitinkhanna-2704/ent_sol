@@ -1,0 +1,89 @@
+version: "3.8"
+
+services:
+
+  # -------------------------------------------------
+  # Qdrant – vector database (stores policy/docs embeddings)
+  # -------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:latest               # amd64 / intel‑based Windows laptops
+    # The image ships an entrypoint that can fail on some Windows/Docker setups.
+    # Overriding it with a simple binary call avoids the “./entrypoint.sh: no such file” error.
+    entrypoint: ["/entrypoint.sh"]
+    ports:
+      - "6333:6333"                         # Qdrant HTTP API & UI
+    volumes:
+      - ./qdrant:/qdrant                     # persistent data folder (relative to repo)
+
+  # -------------------------------------------------
+  # PostgreSQL – relational store for asset metadata, hashes, risk scores, etc.
+  # -------------------------------------------------
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: audit
+      POSTGRES_USER: audit_user
+      POSTGRES_PASSWORD: password         # set this in your shell or a .env file, e.g. export PG_PASS="mysecret"
+    ports:
+      - "5432:5432"                         # standard PostgreSQL port
+    volumes:
+      - ./postgres-data:/var/lib/postgresql/data   # persists DB across restarts
+
+  # -------------------------------------------------
+  # Keycloak – OpenID‑Connect / RBAC identity provider
+  # -------------------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest
+    command: start-dev                         # starts with an in‑memory H2 DB; good for local dev
+    ports:
+      - "8080:8080"                           # admin console & token endpoint
+    environment:
+      KC_DB: postgres                               # use built‑in H2 dev mode
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+
+# -----------------------------------------------------------------
+# NOTES
+# -----------------------------------------------------------------
+# • Ollama is **not** part of this compose file – you already have Ollama installed
+#   on your host. Make sure it’s running (`ollama serve`) and reachable at
+#   http://localhost:11434 before you start the compose stack.
+#
+# • The `PG_PASS` environment variable must be defined wherever you run Docker
+#   Compose (e.g. add `PG_PASS=mysecret` to a `.env` file in the same folder,
+#   or export it in your shell before running the commands).
+#
+# • If you are on an ARM64 Windows device (Surface Pro X, etc.) replace the
+#   Qdrant image line with:
+#       image: qdrant/qdrant:arm64-latest
+#
+# • Persisted data lives in the local folders `./qdrant` and `./postgres-data`.
+#   You can safely delete those folders to reset the stack, but any stored
+#   evidence or asset metadata will be lost.
+#
+# -----------------------------------------------------------------
+# Quick start (Windows PowerShell)
+# -----------------------------------------------------------------
+# 1️⃣  Verify Ollama is up:
+#       ollama serve                     # or just “ollama serve” if already running
+#       curl http://localhost:11434/api/tags
+#
+# 2️⃣  (Optional) create a .env file next to docker‑compose.yml:
+#       set PG_PASS=mysecret   # or: echo "PG_PASS=mysecret" >> .env
+#
+# 3️⃣  Pull / rebuild the images (first time only):
+#       docker compose pull
+#
+# 4️⃣  Start the stack:
+#       docker compose up -d
+#
+# 5️⃣  Check that everything is running:
+#       docker ps
+#   You should see three containers: qdrant, postgres, keycloak – all “Up”.
+#
+# 6️⃣  Quick health checks:
+#       curl -s http://localhost:6333/healthz          # → “OK”
+#       PGPASSWORD=password psql -h localhost -U audit_user -d audit -c "\dt"
+#       open http://localhost:8080/realms/master/admin   # login: admin / admin
+#
+# -----------------------------------------------------------------
